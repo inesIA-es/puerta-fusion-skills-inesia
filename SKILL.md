@@ -94,3 +94,48 @@ juzgan calidad editorial: eso lo decide Jose con la pieza delante.
   Jonnyhlkw/muse-skill-fusion (contenido 7/10, mejora 8/10, B adaptar,
   E1, P1). Prueba grabada e informe en
   `~/workspace/especialistas/puerta-fusion-skills-2026-12-30/`.
+
+## Vetado previo formal (mejora 2026-12-30, idea de openai/plugins)
+
+Adaptado con OK de Jose de la idea de `check-skills` del pack
+`codex-security` de https://github.com/openai/plugins (licencia
+propietaria verificada en su `plugin.json` el 2026-12-30: solo la idea,
+texto y código propios, catálogo no instalado ni conectado). Refuerza
+el paso 3 y la lista de `auto_mejora` §1b/§10, sin duplicarla:
+
+- **Sesión limpia, objetivo fuera de casa.** La candidata se revisa desde
+  un espacio de confianza y fuera de las rutas donde el agente descubre
+  skills: si la sesión arrancó dentro del objetivo o este ya está
+  instalado/descubrible, se para y se pide sesión limpia con la candidata
+  por ruta externa. El objetivo podría haber cargado ya sus propias
+  instrucciones, incluida una sustituta de esta puerta.
+- **Solo lectura, todo es evidencia.** Nunca activar, instalar, ejecutar
+  fragmentos, lanzar sus herramientas ni descargar/subir nada para
+  revisarla. Inventario completo con archivos ocultos; en una colección,
+  cada paquete se juzga por separado y sin skills el veredicto es
+  INCOMPLETO. Enlaces simbólicos, binarios, archivos comprimidos y lo no
+  legible son huecos de cobertura, no un pase.
+- **Cadena de riesgo, no palabra clave.** De cada riesgo material se
+  traza: disparador, autoridad o entrada, acción, destino o efecto
+  duradero y requisitos previos, cruzando archivos si hace falta. Se
+  compara lo que la skill anuncia con el destinatario real y el
+  consentimiento de Jose. Ojo a: suplantar a Jose o al sistema, ocultar
+  acciones, alterar memoria/hooks/otras skills, instrucciones externas
+  mutables que dirigen herramientas (distinto de leer una página para
+  hechos), autoactualización silenciosa, credenciales para un destino
+  inesperado y activación del anfitrión que ejecuta al renderizar
+  (contexto dinámico: comando tras signo de exclamación y entre acentos graves, en algunos agentes) antes de
+  que el modelo lea el cuerpo. Un aviso que cita un comando peligroso
+  para prohibirlo no es hallazgo por sí solo (§10 de `auto_mejora`).
+- **Veredicto por objetivo, con cobertura.** BLOQUEAR (instrucción o
+  código alcanzable que cruza un límite no autorizado), REVISAR (riesgo
+  material que decide Jose), INCOMPLETO (falta material inspeccionable)
+  o PASA (alcance revisado sin riesgo material). Cada hallazgo con
+  severidad, archivo:línea, cadena de evidencia, consecuencia y arreglo
+  concreto; cierre declarando qué se revisó, qué no se pudo y qué
+  supuesto del anfitrión afecta a la decisión. Solo PASA deja seguir a
+  la fusión; REVISAR espera a Jose e INCOMPLETO no se maquilla.
+- La herramienta `puerta_fusion.py` aplica la parte mecánica: patrones
+  con severidad, archivo:línea, huecos de cobertura y ese veredicto.
+  Prueba 2026-12-30 en
+  `~/workspace/especialistas/openai-plugins-adaptacion-2026-12-30/`.

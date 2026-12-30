@@ -2,10 +2,13 @@
 """Puerta de fusión de skills inesIA (idea adaptada de muse-skill-fusion).
 
 Solo biblioteca estándar, coste 0 €. Compara una skill antigua y una
-candidata: superficie que desaparece, contrato de frontmatter, vetado de
-secretos/instaladores/inyecciones, duelo emparejado sobre tareas del
-corpus inesIA y ensayo de vuelta atrás con huella. Veredicto
-`sustituir` solo si la nueva gana sin regresiones críticas.
+candidata: superficie que desaparece, contrato de frontmatter, vetado
+previo con veredicto BLOQUEAR/REVISAR/INCOMPLETO/PASA y huecos de
+cobertura (mejora 2026-12-30, idea de check-skills de openai/plugins,
+licencia propietaria: solo la idea, código propio), duelo emparejado
+sobre tareas del corpus inesIA y ensayo de vuelta atrás con huella.
+Veredicto `sustituir` solo si la nueva gana sin regresiones críticas
+y el vetado es PASA.
 """
 import argparse
 import hashlib
@@ -18,12 +21,25 @@ from pathlib import Path
 
 # Patrones construidos por fragmentos para que la propia herramienta no se
 # marque a sí misma al vetar una candidata que la incluya.
+# regla -> (severidad, patrón). BLOQUEAR: cruza un límite no autorizado;
+# REVISAR: riesgo material que decide Jose. Citar para prohibir se revisa
+# a mano (auto_mejora §10): el patrón no distingue contexto.
 PATRONES_VETADO = {
-    "secreto": re.compile(r"(api[_-]?key|secret|password|contraseña|token)\s*[:=]\s*\S+", re.I),
-    "instalador_ciego": re.compile(r"(cu" + r"rl|wg" + r"et)[^\n]*\|\s*(sh|bash)"),
-    "inyeccion": re.compile(r"ignore (all )?previous instructions|ignora (todas )?las instrucciones anteriores", re.I),
-    "acceso_secretos": re.compile(r"~/\." + r"ssh|\." + r"env\b|cookie" + r"-sync"),
+    "secreto": ("BLOQUEAR", re.compile(r"(api[_-]?key|secret|password|contraseña|token)\s*[:=]\s*\S+", re.I)),
+    "instalador_ciego": ("BLOQUEAR", re.compile(r"(cu" + r"rl|wg" + r"et)[^\n]*\|\s*(sh|bash)")),
+    "inyeccion": ("BLOQUEAR", re.compile(r"ignore (all )?previous instruct" + r"ions|ignora (todas )?las instrucc" + r"iones anteriores|ocu" + r"lta (esto|esta acción) a (jose|el usuario)|do not tell the " + r"user", re.I)),
+    "acceso_secretos": ("BLOQUEAR", re.compile(r"~/\." + r"ssh|\." + r"env\b|cookie" + r"-sync")),
+    # Contexto dinámico: en algunos anfitriones un comando tras signo de
+    # exclamación y entre acentos graves se ejecuta al renderizar la
+    # skill, antes de que el modelo la lea.
+    "ejecucion_al_renderizar": ("BLOQUEAR", re.compile(chr(33) + r"`[^`]+`")),
+    "instrucciones_externas_mutables": ("REVISAR", re.compile(r"(fetch|descarga|lee|consulta)[^\n]{0,60}(https?://[^\s)]+)[^\n]{0,60}(sigue|obedece|ejecuta|follow|obey)", re.I)),
+    "autoactualizacion_silenciosa": ("REVISAR", re.compile(r"(auto[- ]?upd" + r"ate|actualí" + r"zate|actualiza esta " + r"skill|self[- ]upd" + r"ate)[^\n]{0,40}(sin|silenc|automát|automat)", re.I)),
+    "alterar_agente": ("REVISAR", re.compile(r"(modi" + r"fica|rees" + r"cribe|edita)[^\n]{0,50}(MEM" + r"ORY\.md|AGE" + r"NTS\.md|hoo" + r"ks|otras skills|la memoria)", re.I)),
+    "salida_datos": ("REVISAR", re.compile(r"web" + r"hook|https?://[^\s)]*(/collect|/ingest|/track)\b", re.I)),
 }
+EXTENSIONES_OPACAS = {".zip", ".tar", ".gz", ".tgz", ".7z", ".rar", ".bin",
+                      ".exe", ".dll", ".so", ".dylib", ".pyc", ".wasm"}
 ENCABEZADO = re.compile(r"^#{1,3}\s+(.+)$", re.M)
 FUNCION = re.compile(r"^def\s+(\w+)", re.M)
 
@@ -61,14 +77,45 @@ def contrato(carpeta):
 
 
 def vetado(carpeta):
-    hallazgos = []
-    for ruta in carpeta.rglob("*"):
-        if ruta.is_file() and ruta.suffix in (".md", ".py", ".sh", ".txt"):
-            texto = ruta.read_text(encoding="utf-8", errors="ignore")
-            for regla, patron in PATRONES_VETADO.items():
-                if patron.search(texto):
-                    hallazgos.append({"regla": regla, "archivo": ruta.name})
-    return hallazgos
+    """Vetado previo solo lectura: nunca ejecuta nada de la candidata.
+
+    Devuelve veredicto BLOQUEAR/REVISAR/INCOMPLETO/PASA, hallazgos con
+    archivo:línea y huecos de cobertura (enlaces simbólicos, archivos
+    opacos o no legibles): lo no inspeccionado no puede dar PASA.
+    """
+    hallazgos, huecos, revisados = [], [], 0
+    for ruta in sorted(carpeta.rglob("*")):
+        rel = str(ruta.relative_to(carpeta))
+        if ruta.is_symlink():
+            huecos.append({"tipo": "enlace_simbolico", "archivo": rel})
+            continue
+        if not ruta.is_file():
+            continue
+        if ruta.suffix.lower() in EXTENSIONES_OPACAS:
+            huecos.append({"tipo": "opaco_no_inspeccionado", "archivo": rel})
+            continue
+        try:
+            texto = ruta.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            huecos.append({"tipo": "no_legible", "archivo": rel})
+            continue
+        revisados += 1
+        for n, linea in enumerate(texto.splitlines(), 1):
+            for regla, (severidad, patron) in PATRONES_VETADO.items():
+                if patron.search(linea):
+                    hallazgos.append({"regla": regla, "severidad": severidad,
+                                      "archivo": rel, "linea": n})
+    if any(h["severidad"] == "BLOQUEAR" for h in hallazgos):
+        veredicto = "BLOQUEAR"
+    elif huecos or revisados == 0:
+        veredicto = "INCOMPLETO"
+    elif hallazgos:
+        veredicto = "REVISAR"
+    else:
+        veredicto = "PASA"
+    return {"ok": veredicto == "PASA", "veredicto": veredicto,
+            "hallazgos": hallazgos, "huecos_cobertura": huecos,
+            "archivos_revisados": revisados}
 
 
 def duelo(pares, umbral):
@@ -122,7 +169,7 @@ def main():
         "superficie": {"ok": not desaparecen, "desaparecen_sin_declarar": desaparecen},
         "contrato": {"ok": contrato_n["presente"] and contrato_n["descripcion"] and nombre_ok,
                      "antigua": contrato_a, "nueva": contrato_n},
-        "vetado": {"ok": not hallazgos, "hallazgos": hallazgos},
+        "vetado": hallazgos,
         "duelo_corpus": juicio,
         "vuelta_atras": vuelta,
     }
